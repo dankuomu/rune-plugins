@@ -10,16 +10,19 @@ function basename(p) {
 }
 
 function fmtTime(ms) {
-    if (!ms) return "";
-    const d = new Date(ms);
+    if (ms == null || ms === "") return "";
+    const t = typeof ms === "string" ? Date.parse(ms) : ms;
+    if (!t || t !== t) return "";
+    const d = new Date(t);
     const now = new Date();
-    const sameDay = d.toDateString() === now.toDateString();
-    if (sameDay) return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    const y = new Date(now); y.setDate(now.getDate() - 1);
-    if (d.toDateString() === y.toDateString()) return "вчера";
-    return d.toLocaleDateString([], { month: "short", day: "numeric" });
+    const pad = (n) => (n < 10 ? "0" : "") + n;
+    const hm = pad(d.getHours()) + ":" + pad(d.getMinutes());
+    const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    if (sameDay) return hm;
+    const y = new Date(now.getTime() - 86400000);
+    if (d.getFullYear() === y.getFullYear() && d.getMonth() === y.getMonth() && d.getDate() === y.getDate()) return "вчера " + hm;
+    return pad(d.getDate()) + "." + pad(d.getMonth() + 1);
 }
-
 function state(store, sid) {
     const all = store.Value("state", {});
     const s = all[sid] || { folder: "", tags: [] };
@@ -305,13 +308,30 @@ module.exports = plugin.defineWindow((ctx) => {
         Store.Value("state", {}).Get();
         Store.Value("groups", []).Get();
         collapsed.Get();
+        bump.Get();
         const all = sessions();
         const tree = treeOf(Store);
         const col = collapsed.Get() || {};
         const body = [];
+
+        const rowFor = (s, depth) => {
+            const st = state(Store, s.id);
+            const title = s.title || "Сессия";
+            const tags = st.tags.length ? st.tags.map((t) => "#" + t).join(" ") : "";
+            const children = [
+                ui.text(title, { key: "t:" + s.id, size: 12, color: "text-strong", fadeOut: true, shrink: true, minW: 0, grow: 1 }),
+            ];
+            if (tags) children.push(ui.text(tags, { key: "tg:" + s.id, size: 10, color: "text-weak" }));
+            children.push(ui.text(fmtTime(s.updated || s.created), { key: "tm:" + s.id, size: 10, color: "text-weak" }));
+            return ui.dragItem({ group: GROUP, data: s.id, label: title, key: "sb-s:" + s.id }, [
+                ui.row({ key: "sb-sr:" + s.id, px: 8 + depth * 12, py: 2, gap: 6, align: "center", hover: "surface-hovered", cursor: "pointer", onPress: view.Handler(() => Tabs.Open({ sessionId: s.id, server: s.serverId })) }, children),
+            ]);
+        };
+
         const walk = (map, prefix, depth) => {
             for (const [name, child] of map) {
                 const path = prefix ? prefix + "/" + name : name;
+                const key = "sb-g:" + path;
                 const isCol = !!col[path];
                 const mine = all.filter((s) => {
                     const f = state(Store, s.id).folder;
@@ -322,62 +342,45 @@ module.exports = plugin.defineWindow((ctx) => {
                         const sid2 = ev && ev.data;
                         if (sid2) { write(Store, sid2, { folder: path }); bump.Fire(); }
                     }) }, [
-                        ui.row({ key: "sb-g:" + path, px: 8 + depth * 12, py: 3, gap: 5, align: "center", hover: "surface-hovered" }, [
+                        ui.row({ key, px: 8 + depth * 12, py: 2, gap: 5, align: "center", hover: "surface-hovered" }, [
                             ui.iconButton({ key: "sb-ch:" + path, icon: isCol ? "chevron-right" : "chevron-down", size: 12, onPress: view.Handler(() => {
                                 const next = Object.assign({}, collapsed.Get() || {});
                                 next[path] = !next[path];
                                 collapsed.Set(next);
                                 bump.Fire();
                             }) }),
-                            ui.text(mine.length ? name + "  \u00b7  " + mine.length : name, { size: 12, weight: "semibold", color: "text-strong", fadeOut: true, shrink: true, minW: 0, grow: 1 }),
+                            ui.text(mine.length ? name + "  ·  " + mine.length : name, { size: 12, weight: "semibold", color: "text-strong", fadeOut: true, shrink: true, minW: 0, grow: 1 }),
                             ui.iconButton({ key: "sb-gm:" + path, icon: "ellipsis", size: 12, onPress: view.Handler(() => openGroupMenu(path)) }),
                         ]),
                     ])
                 );
                 if (!isCol) {
-                    for (const s of mine) {
-                        const st = state(Store, s.id);
-                        const tags = st.tags.length ? st.tags.map((t) => "#" + t).join(" ") : "";
-                        const title = s.title || "\u0421\u0435\u0441\u0441\u0438\u044f";
-                        const meta = [basename(s.directory), fmtTime(s.updated || s.created), tags].filter(Boolean).join(" \u00b7 ");
-                        body.push(
-                            ui.dragItem({ group: GROUP, data: s.id, label: title + "  " + meta, key: "sb-s:" + s.id }, [
-                                ui.row({ key: "sb-sr:" + s.id, px: 8 + (depth + 1) * 12, py: 2, gap: 6, hover: "surface-hovered", cursor: "pointer", onPress: view.Handler(() => Tabs.Open({ sessionId: s.id, server: s.serverId })) }, [
-                                    ui.col({ grow: 1, minW: 0, gap: 1 }, [
-                                        ui.text(title, { size: 12, color: "text-strong", fadeOut: true, shrink: true, minW: 0 }),
-                                        ui.text(meta, { size: 10, color: "text-weak", fadeOut: true, shrink: true, minW: 0 }),
-                                    ]),
-                                ]),
-                            ])
-                        );
-                    }
+                    for (const s of mine) body.push(rowFor(s, depth + 1));
                     walk(child, path, depth + 1);
                 }
             }
         };
         walk(tree, "", 0);
+
         const rest = all.filter((s) => !state(Store, s.id).folder);
-        if (rest.length) {
-            body.push(ui.text("Без папки", { key: "sb-ungrouped", size: 11, weight: "semibold", color: "text-weak", px: 8, py: 5 }));
-            for (const s of rest) {
-                const st = state(Store, s.id);
-                const tags = st.tags.length ? st.tags.map((t) => "#" + t).join(" ") : "";
-                const title = s.title || "Сессия";
-                const meta = [basename(s.directory), fmtTime(s.updated || s.created), tags].filter(Boolean).join(" · ");
-                body.push(
-                    ui.dragItem({ group: GROUP, data: s.id, label: title + "  " + meta, key: "sb-u:" + s.id }, [
-                        ui.row({ key: "sb-ur:" + s.id, px: 8, py: 2, gap: 6, hover: "surface-hovered", cursor: "pointer", onPress: view.Handler(() => Tabs.Open({ sessionId: s.id, server: s.serverId })) }, [
-                            ui.col({ grow: 1, minW: 0, gap: 1 }, [
-                                ui.text(title, { size: 12, color: "text-strong", fadeOut: true, shrink: true, minW: 0 }),
-                                ui.text(meta, { size: 10, color: "text-weak", fadeOut: true, shrink: true, minW: 0 }),
-                            ]),
-                        ]),
-                    ])
-                );
-            }
+        const uCol = col["__ungrouped"] !== false;
+        body.push(
+            ui.row({ key: "sb-ug-head", px: 8, py: 2, gap: 5, align: "center", hover: "surface-hovered" }, [
+                ui.iconButton({ key: "sb-ug-ch", icon: uCol ? "chevron-right" : "chevron-down", size: 12, onPress: view.Handler(() => {
+                    const next = Object.assign({}, collapsed.Get() || {});
+                    next["__ungrouped"] = !uCol;
+                    collapsed.Set(next);
+                    bump.Fire();
+                }) }),
+                ui.text(rest.length ? "Без папки  ·  " + rest.length : "Без папки", { size: 12, weight: "semibold", color: "text-weak", grow: 1 }),
+            ])
+        );
+        if (!uCol) {
+            for (const s of rest) body.push(rowFor(s, 0));
         }
-        const header = ui.row({ key: "sb-head", px: 8, py: 4, gap: 6, align: "center" }, [
-            ui.text("Папки", { size: 12, weight: "semibold", color: "text-weak", grow: 1 }),
+
+        const header = ui.row({ key: "sb-head", px: 8, py: 2, gap: 6, align: "center" }, [
+            ui.text("Папки", { size: 11, weight: "semibold", color: "text-weak", grow: 1 }),
             ui.iconButton({ key: "sb-new", icon: "plus", size: 12, onPress: view.Handler(async () => {
                 const name = await Dialog.PromptAsync({ title: "Новая папка", placeholder: "Работа/Клиент" });
                 if (!name) return;
@@ -389,10 +392,9 @@ module.exports = plugin.defineWindow((ctx) => {
                 bump.Fire();
             }) }),
         ]);
-        if (!all.length) return ui.col({ key: "sb-root", gap: 0, px: 2, py: 4 }, [header, ui.text("Сессий пока нет", { key: "sb-empty", size: 12, color: "text-weak", px: 8, py: 4 })]);
-        return ui.col({ key: "sb-root", gap: 0, px: 2, py: 4 }, [header, ...body]);
+        if (!all.length) return ui.col({ key: "sb-root", gap: 0, px: 2, py: 2 }, [header, ui.text("Сессий пока нет", { key: "sb-empty", size: 12, color: "text-weak", px: 8, py: 2 })]);
+        return ui.col({ key: "sb-root", gap: 0, px: 2, py: 2 }, [header, ...body]);
     }
-
     search.Changed.Connect((text) => { queryMem.Set(text || ""); bump.Fire(); });
 
 
