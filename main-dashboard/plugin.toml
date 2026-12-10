@@ -1,0 +1,7 @@
+#:schema ../plugin.schema.json
+id = "main-dashboard"
+name = "Main"
+version = "1.0.0"
+contract = "1.0"
+description = "Local usage summary: spend, tokens, cache by model, provider, project and day"
+entry = "init.js"
