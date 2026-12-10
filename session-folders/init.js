@@ -357,8 +357,41 @@ module.exports = plugin.defineWindow((ctx) => {
             }
         };
         walk(tree, "", 0);
-        if (!all.length) return null;
-        return ui.col({ key: "sb-root", gap: 0, px: 2, py: 4 }, body);
+        const rest = all.filter((s) => !state(Store, s.id).folder);
+        if (rest.length) {
+            body.push(ui.text("Без папки", { key: "sb-ungrouped", size: 11, weight: "semibold", color: "text-weak", px: 8, py: 5 }));
+            for (const s of rest) {
+                const st = state(Store, s.id);
+                const tags = st.tags.length ? st.tags.map((t) => "#" + t).join(" ") : "";
+                const title = s.title || "Сессия";
+                const meta = [basename(s.directory), fmtTime(s.updated || s.created), tags].filter(Boolean).join(" · ");
+                body.push(
+                    ui.dragItem({ group: GROUP, data: s.id, label: title + "  " + meta, key: "sb-u:" + s.id }, [
+                        ui.row({ key: "sb-ur:" + s.id, px: 8, py: 2, gap: 6, hover: "surface-hovered", cursor: "pointer", onPress: view.Handler(() => Tabs.Open({ sessionId: s.id, server: s.serverId })) }, [
+                            ui.col({ grow: 1, minW: 0, gap: 1 }, [
+                                ui.text(title, { size: 12, color: "text-strong", fadeOut: true, shrink: true, minW: 0 }),
+                                ui.text(meta, { size: 10, color: "text-weak", fadeOut: true, shrink: true, minW: 0 }),
+                            ]),
+                        ]),
+                    ])
+                );
+            }
+        }
+        const header = ui.row({ key: "sb-head", px: 8, py: 4, gap: 6, align: "center" }, [
+            ui.text("Папки", { size: 12, weight: "semibold", color: "text-weak", grow: 1 }),
+            ui.iconButton({ key: "sb-new", icon: "plus", size: 12, onPress: view.Handler(async () => {
+                const name = await Dialog.PromptAsync({ title: "Новая папка", placeholder: "Работа/Клиент" });
+                if (!name) return;
+                const groups = (Store.Value("groups", []).Get() || []).slice();
+                if (!groups.includes(name)) groups.push(name);
+                Store.Value("groups", []).Set(groups);
+                const sid = Sessions.Routed() && Sessions.Routed().id;
+                if (sid) write(Store, sid, { folder: name });
+                bump.Fire();
+            }) }),
+        ]);
+        if (!all.length) return ui.col({ key: "sb-root", gap: 0, px: 2, py: 4 }, [header, ui.text("Сессий пока нет", { key: "sb-empty", size: 12, color: "text-weak", px: 8, py: 4 })]);
+        return ui.col({ key: "sb-root", gap: 0, px: 2, py: 4 }, [header, ...body]);
     }
 
     search.Changed.Connect((text) => { queryMem.Set(text || ""); bump.Fire(); });
