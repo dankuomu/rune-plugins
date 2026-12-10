@@ -20,7 +20,7 @@ function fmtTime(ms) {
     const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
     if (sameDay) return hm;
     const y = new Date(now.getTime() - 86400000);
-    if (d.getFullYear() === y.getFullYear() && d.getMonth() === y.getMonth() && d.getDate() === y.getDate()) return "вчера " + hm;
+    if (d.getFullYear() === y.getFullYear() && d.getMonth() === y.getMonth() && d.getDate() === y.getDate()) return "yesterday " + hm;
     return pad(d.getDate()) + "." + pad(d.getMonth() + 1);
 }
 function state(store, sid) {
@@ -116,7 +116,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function sideRow(view, s, depth, withMenu) {
         const st = state(Store, s.id);
-        const title = s.title || "Сессия";
+        const title = s.title || "Session";
         const tags = st.tags.length ? st.tags.map((t) => "#" + t).join(" ") : "";
         const routed = Sessions.Routed();
         const isRouted = !!(routed && routed.id === s.id);
@@ -130,7 +130,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (tags) children.push(ui.text(tags, { key: "tg:" + s.id, size: 10, color: "text-faint" }));
         if (status === "busy") children.push(ui.loader({ key: "ld:" + s.id, size: 12 }));
         else if (status) children.push(ui.box({ key: "dt:" + s.id, w: 6, h: 6, radius: 3, fill: status === "error" ? "danger" : "accent", shrink: false }));
-        if (withMenu) children.push(ui.iconButton({ key: "m:" + s.id, icon: "outline-dots", label: "Меню", size: 12, onPress: view.Handler(() => openMenu(s)) }));
+        if (withMenu) children.push(ui.iconButton({ key: "m:" + s.id, icon: "outline-dots", label: "Menu", size: 12, onPress: view.Handler(() => openMenu(s)) }));
         return ui.dragItem({ group: GROUP, data: s.id, label: title, key: "s:" + s.id }, [
             ui.frame({ key: "sr:" + s.id, direction: "row", px: 8 + depth * 12, h: 28, gap: 8, align: "center", hover: "surface-hover", selected: isRouted, radius: 6, cursor: "pointer", onPress: view.Handler(() => Tabs.Open({ sessionId: s.id, server: s.serverId })), onContextMenu: view.Handler((ev) => openMenu(s, ev && ev.x, ev && ev.y)) }, children),
         ]);
@@ -165,8 +165,8 @@ module.exports = plugin.defineWindow((ctx) => {
 
         const header = ui.row({ key: "head", px: 8, py: 6, gap: 6, align: "center" }, [
             ui.field({ key: "q", editor: search, placeholder: "Поиск", icon: "magnifying-glass", clearable: true, grow: 1 }),
-            ui.button({ key: "newf", text: "+ Папка", size: "small", variant: "ghost", onPress: view.Handler(async () => {
-                const name = await Dialog.PromptAsync({ title: "Новая папка", placeholder: "Работа/Клиент" });
+            ui.button({ key: "newf", text: "+ Folder", size: "small", variant: "ghost", onPress: view.Handler(async () => {
+                const name = await Dialog.PromptAsync({ title: "New folder", placeholder: "Work/Client" });
                 if (!name) return;
                 const groups = (Store.Value("groups", []).Get() || []).slice();
                 if (!groups.includes(name)) groups.push(name);
@@ -195,14 +195,14 @@ module.exports = plugin.defineWindow((ctx) => {
                         if (sid) { write(Store, sid, { folder: path }); bump.Fire(); }
                     }) }, [
                         ui.row({ key, px: 8 + depth * 14, py: 4, gap: 6, align: "center", hover: "surface-hover" }, [
-                            ui.iconButton({ key: "ch:" + path, icon: isCol ? "chevron-right" : "chevron-down", label: isCol ? "Развернуть" : "Свернуть", size: 12, onPress: view.Handler(() => {
+                            ui.iconButton({ key: "ch:" + path, icon: isCol ? "chevron-right" : "chevron-down", label: isCol ? "Expand" : "Collapse", size: 12, onPress: view.Handler(() => {
                                 const next = Object.assign({}, collapsed.Get() || {});
                                 next[path] = !next[path];
                                 collapsed.Set(next);
                                 bump.Fire();
                             }) }),
                             ui.text(count ? name + "  ·  " + count : name, { size: 12, weight: "semibold", color: "text-strong", fadeOut: true, shrink: true, minW: 0, grow: 1 }),
-                            ui.iconButton({ key: "gm:" + path, icon: "outline-dots", label: "Меню", size: 12, onPress: view.Handler(() => openGroupMenu(path)) }),
+                            ui.iconButton({ key: "gm:" + path, icon: "outline-dots", label: "Menu", size: 12, onPress: view.Handler(() => openGroupMenu(path)) }),
                         ]),
                     ])
                 );
@@ -216,11 +216,11 @@ module.exports = plugin.defineWindow((ctx) => {
 
         const rest = all.filter((s) => !seen.has(s.id) && matches(s) && !state(Store, s.id).folder);
         if (rest.length) {
-            body.push(ui.text("Без папки", { key: "ungrouped", size: 11, weight: "semibold", color: "text-weak", px: 8, py: 6 }));
+            body.push(ui.text("Ungrouped", { key: "ungrouped", size: 11, weight: "semibold", color: "text-weak", px: 8, py: 6 }));
             for (const s of rest) pushSession(s, 0);
         }
         if (!all.length) {
-            body.push(ui.text("Сессий пока нет", { key: "empty", size: 12, color: "text-weak", px: 8, py: 8 }));
+            body.push(ui.text("No sessions yet", { key: "empty", size: 12, color: "text-weak", px: 8, py: 8 }));
         }
 
         return ui.col({ key: "root", grow: 1, gap: 2 }, [
@@ -233,27 +233,27 @@ module.exports = plugin.defineWindow((ctx) => {
     function openMenu(sess, mx, my) {
         const st = state(Store, sess.id);
         const items = [];
-        items.push({ id: "open", label: "Открыть" });
+        items.push({ id: "open", label: "Open" });
         const folders = foldersOf(Store);
         for (const f of folders) {
             items.push({ id: "move:" + f, label: (st.folder === f ? "✓ " : "") + f });
         }
         items.push({ separator: true });
-        items.push({ id: "newfolder", label: "Новая папка…" });
-        items.push({ id: "tags", label: "Теги…" });
-        items.push({ id: "rename", label: "Переименовать…" });
-        items.push({ id: "copy", label: "Копировать ID сессии" });
+        items.push({ id: "newfolder", label: "New folder…" });
+        items.push({ id: "tags", label: "Tags…" });
+        items.push({ id: "rename", label: "Rename…" });
+        items.push({ id: "copy", label: "Copy session ID" });
         items.push({ separator: true });
-        items.push({ id: "archive", label: "Архивировать" });
-        items.push({ id: "delete", label: "Удалить…" });
-        if (st.folder) items.push({ id: "unfile", label: "Убрать из папки" });
-        Menu.OpenAsync(Object.assign({ items, label: "Сессия" }, (mx != null ? { x: mx, y: my } : {}))).then((id) => {
+        items.push({ id: "archive", label: "Archive" });
+        items.push({ id: "delete", label: "Delete…" });
+        if (st.folder) items.push({ id: "unfile", label: "Remove from folder" });
+        Menu.OpenAsync(Object.assign({ items, label: "Session" }, (mx != null ? { x: mx, y: my } : {}))).then((id) => {
             if (!id) return;
             if (id === "open") Tabs.Open({ sessionId: sess.id, server: sess.serverId });
             else if (id.startsWith("move:")) { write(Store, sess.id, { folder: id.slice(5) }); bump.Fire(); }
             else if (id === "unfile") { write(Store, sess.id, { folder: "" }); bump.Fire(); }
             else if (id === "newfolder") {
-                Dialog.PromptAsync({ title: "Новая папка", placeholder: "Работа/Клиент" }).then((name) => {
+                Dialog.PromptAsync({ title: "New folder", placeholder: "Work/Client" }).then((name) => {
                     if (!name) return;
                     const groups = (Store.Value("groups", []).Get() || []).slice();
                     if (!groups.includes(name)) groups.push(name);
@@ -262,7 +262,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     bump.Fire();
                 });
             } else if (id === "tags") {
-                Dialog.PromptAsync({ title: "Теги (через запятую)", placeholder: st.tags.join(", ") }).then((text) => {
+                Dialog.PromptAsync({ title: "Tags (comma-separated)", placeholder: st.tags.join(", ") }).then((text) => {
                     if (text == null) return;
                     const tags = text.split(",").map((t) => t.trim()).filter(Boolean);
                     write(Store, sess.id, { tags });
@@ -270,7 +270,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 });
             }
             else if (id === "rename") {
-                Dialog.PromptAsync({ title: "Переименовать сессию", placeholder: sess.title || "" }).then((name) => {
+                Dialog.PromptAsync({ title: "Rename session", placeholder: sess.title || "" }).then((name) => {
                     if (!name) return;
                     Server.RequestAsync("PATCH", "/api/session/" + sess.id, { title: name }, { server: sess.serverId }).then(() => bump.Fire()).catch(() => {});
                 });
@@ -279,7 +279,7 @@ module.exports = plugin.defineWindow((ctx) => {
             } else if (id === "archive") {
                 Server.RequestAsync("PATCH", "/api/session/" + sess.id, { archived: true }, { server: sess.serverId }).then(() => bump.Fire()).catch(() => {});
             } else if (id === "delete") {
-                Dialog.ConfirmAsync({ title: "Удалить сессию?", message: sess.title || sess.id }).then((ok) => {
+                Dialog.ConfirmAsync({ title: "Delete session?", message: sess.title || sess.id }).then((ok) => {
                     if (!ok) return;
                     Server.RequestAsync("DELETE", "/api/session/" + sess.id, undefined, { server: sess.serverId }).then(() => bump.Fire()).catch(() => {});
                 });
@@ -290,19 +290,19 @@ module.exports = plugin.defineWindow((ctx) => {
     function openGroupMenu(path) {
         Menu.OpenAsync({
             items: [
-                { id: "rename", label: "Переименовать…" },
+                { id: "rename", label: "Rename…" },
                 { id: "delete", label: "Удалить папку" },
             ],
             label: path,
         }).then((id) => {
             if (!id) return;
             if (id === "rename") {
-                Dialog.PromptAsync({ title: "Переименовать папку", placeholder: path }).then((name) => {
+                Dialog.PromptAsync({ title: "Rename folder", placeholder: path }).then((name) => {
                     if (!name) return;
                     renameFolder(path, name);
                 });
             } else if (id === "delete") {
-                Dialog.ConfirmAsync({ title: "Удалить папку?", message: "Сессии из неё не удалятся, просто станут без папки." }).then((ok) => {
+                Dialog.ConfirmAsync({ title: "Delete folder?", message: "Sessions won't be deleted, they'll just become ungrouped." }).then((ok) => {
                     if (!ok) return;
                     removeFolder(path);
                 });
@@ -364,14 +364,14 @@ module.exports = plugin.defineWindow((ctx) => {
                         if (sid2) { write(Store, sid2, { folder: path }); bump.Fire(); }
                     }) }, [
                         ui.row({ key, px: 8 + depth * 12, py: 2, gap: 5, align: "center", hover: "surface-hover" }, [
-                            ui.iconButton({ key: "sb-ch:" + path, icon: isCol ? "chevron-right" : "chevron-down", label: isCol ? "Развернуть" : "Свернуть", size: 12, onPress: view.Handler(() => {
+                            ui.iconButton({ key: "sb-ch:" + path, icon: isCol ? "chevron-right" : "chevron-down", label: isCol ? "Expand" : "Collapse", size: 12, onPress: view.Handler(() => {
                                 const next = Object.assign({}, collapsed.Get() || {});
                                 next[path] = !next[path];
                                 collapsed.Set(next);
                                 bump.Fire();
                             }) }),
                             ui.text(mine.length ? name + "  ·  " + mine.length : name, { size: 12, weight: "semibold", color: "text-strong", fadeOut: true, shrink: true, minW: 0, grow: 1 }),
-                            ui.iconButton({ key: "sb-gm:" + path, icon: "outline-dots", label: "Меню", size: 12, onPress: view.Handler(() => openGroupMenu(path)) }),
+                            ui.iconButton({ key: "sb-gm:" + path, icon: "outline-dots", label: "Menu", size: 12, onPress: view.Handler(() => openGroupMenu(path)) }),
                         ]),
                     ])
                 );
@@ -387,13 +387,13 @@ module.exports = plugin.defineWindow((ctx) => {
         const uCol = col["__ungrouped"] !== false;
         body.push(
             ui.row({ key: "sb-ug-head", px: 8, py: 2, gap: 5, align: "center", hover: "surface-hover" }, [
-                ui.iconButton({ key: "sb-ug-ch", icon: uCol ? "chevron-right" : "chevron-down", label: uCol ? "Развернуть" : "Свернуть", size: 12, onPress: view.Handler(() => {
+                ui.iconButton({ key: "sb-ug-ch", icon: uCol ? "chevron-right" : "chevron-down", label: uCol ? "Expand" : "Collapse", size: 12, onPress: view.Handler(() => {
                     const next = Object.assign({}, collapsed.Get() || {});
                     next["__ungrouped"] = !uCol;
                     collapsed.Set(next);
                     bump.Fire();
                 }) }),
-                ui.text(rest.length ? "Без папки  ·  " + rest.length : "Без папки", { size: 12, weight: "semibold", color: "text-weak", grow: 1 }),
+                ui.text(rest.length ? "Ungrouped  ·  " + rest.length : "Ungrouped", { size: 12, weight: "semibold", color: "text-weak", grow: 1 }),
             ])
         );
         if (!uCol) {
@@ -401,9 +401,9 @@ module.exports = plugin.defineWindow((ctx) => {
         }
 
         const header = ui.row({ key: "sb-head", px: 8, py: 2, gap: 6, align: "center" }, [
-            ui.text("Папки", { size: 11, weight: "semibold", color: "text-weak", grow: 1 }),
-            ui.iconButton({ key: "sb-new", icon: "plus", label: "Новая папка", size: 12, onPress: view.Handler(async () => {
-                const name = await Dialog.PromptAsync({ title: "Новая папка", placeholder: "Работа/Клиент" });
+            ui.text("Folders", { size: 11, weight: "semibold", color: "text-weak", grow: 1 }),
+            ui.iconButton({ key: "sb-new", icon: "plus", label: "New folder", size: 12, onPress: view.Handler(async () => {
+                const name = await Dialog.PromptAsync({ title: "New folder", placeholder: "Work/Client" });
                 if (!name) return;
                 const groups = (Store.Value("groups", []).Get() || []).slice();
                 if (!groups.includes(name)) groups.push(name);
@@ -413,7 +413,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 bump.Fire();
             }) }),
         ]);
-        if (!all.length) return ui.col({ key: "sb-root", gap: 0, px: 2, py: 2 }, [header, ui.text("Сессий пока нет", { key: "sb-empty", size: 12, color: "text-weak", px: 8, py: 2 })]);
+        if (!all.length) return ui.col({ key: "sb-root", gap: 0, px: 2, py: 2 }, [header, ui.text("No sessions yet", { key: "sb-empty", size: 12, color: "text-weak", px: 8, py: 2 })]);
         return ui.col({ key: "sb-root", gap: 0, px: 2, py: 2 }, [header, ...body]);
     }
     search.Changed.Connect((text) => { queryMem.Set(text || ""); bump.Fire(); });
@@ -428,7 +428,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     ctx.AddPanel({
         id: PANEL,
-        title: "Папки сессий",
+        title: "Session Folders",
         icon: "folder",
         order: 10,
         render,
@@ -436,7 +436,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     ctx.AddCommand({
         id: "open",
-        title: "Session Folders: показать",
+        title: "Session Folders: show",
         slash: { name: "folders" },
         run: () => { Layout.OpenPanel(PANEL, {}); },
     });
