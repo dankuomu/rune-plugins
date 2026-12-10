@@ -216,7 +216,14 @@ module.exports = plugin.defineWindow((ctx) => {
 
         const rest = all.filter((s) => !seen.has(s.id) && matches(s) && !state(Store, s.id).folder);
         if (rest.length) {
-            body.push(ui.text("Ungrouped", { key: "ungrouped", size: 11, weight: "semibold", color: "text-weak", px: 8, py: 6 }));
+            body.push(
+                ui.dropZone({ key: "dz-ungrouped", group: GROUP, onDrop: view.Handler((ev) => {
+                    const sid2 = ev && ev.data;
+                    if (sid2) { write(Store, sid2, { folder: "" }); bump.Fire(); }
+                }) }, [
+                    ui.text("Ungrouped", { key: "ungrouped", size: 11, weight: "semibold", color: "text-weak", px: 8, py: 6 }),
+                ])
+            );
             for (const s of rest) pushSession(s, 0);
         }
         if (!all.length) {
@@ -386,6 +393,10 @@ module.exports = plugin.defineWindow((ctx) => {
         const rest = all.filter((s) => !state(Store, s.id).folder);
         const uCol = col["__ungrouped"] !== false;
         body.push(
+          ui.dropZone({ key: "sb-ug-dz", group: GROUP, onDrop: view.Handler((ev) => {
+            const sid2 = ev && ev.data;
+            if (sid2) { write(Store, sid2, { folder: "" }); bump.Fire(); }
+          }) }, [
             ui.row({ key: "sb-ug-head", px: 8, py: 2, gap: 5, align: "center", hover: "surface-hover" }, [
                 ui.iconButton({ key: "sb-ug-ch", icon: uCol ? "chevron-right" : "chevron-down", label: uCol ? "Expand" : "Collapse", size: 12, onPress: view.Handler(() => {
                     const next = Object.assign({}, collapsed.Get() || {});
@@ -394,7 +405,8 @@ module.exports = plugin.defineWindow((ctx) => {
                     bump.Fire();
                 }) }),
                 ui.text(rest.length ? "Ungrouped  ·  " + rest.length : "Ungrouped", { size: 12, weight: "semibold", color: "text-weak", grow: 1 }),
-            ])
+            ]),
+          ])
         );
         if (!uCol) {
             for (const s of rest) body.push(rowFor(s, 0));
