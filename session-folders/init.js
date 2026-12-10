@@ -83,7 +83,6 @@ module.exports = plugin.defineWindow((ctx) => {
     const Dialog = ctx.GetService("Dialog");
     const Menu = ctx.GetService("Menu");
     const Store = ctx.GetService("Store");
-    const Tasks = ctx.GetService("Tasks");
 
     const search = ctx.CreateEditor("");
     const bump = ctx.CreateSignal();
@@ -395,6 +394,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     search.Changed.Connect((text) => { queryMem.Set(text || ""); bump.Fire(); });
+
 
     ctx.AddSlot({
         id: "sidebar",
