@@ -4,6 +4,11 @@ const ui = require("@opencode/ui");
 const GROUP = "session-folders-session";
 const PANEL = "main";
 
+function normPath(input) {
+    const parts = String(input || "").split("/").map((p) => p.trim()).filter(Boolean);
+    return parts.length ? parts.join("/") : "";
+}
+
 function basename(p) {
     const m = String(p || "").match(/([^/\\]+)[/\\]*$/);
     return m ? m[1] : String(p || "");
@@ -94,11 +99,89 @@ module.exports = plugin.defineWindow((ctx) => {
     const collapsed = Store.Value("collapsed", {});
     const queryMem = Store.Memory("query", "");
 
-    Sessions.Changed.Connect(() => bump.Fire());
+    const prevBusy = {};
+    Sessions.Changed.Connect((sess) => {
+        if (sess && sess.id) {
+            const prev = prevBusy[sess.id];
+            prevBusy[sess.id] = !!sess.busy;
+            if (prev && !sess.busy) {
+                const routed = Sessions.Routed();
+                if (!routed || routed.id !== sess.id) addUnread(sess.id);
+            }
+        }
+        bump.Fire();
+    });
+    Sessions.RoutedChanged.Connect(() => {
+        const routed = Sessions.Routed();
+        if (routed) removeUnread(routed.id);
+        bump.Fire();
+    });
+
+    const metaChecked = {};
 
     function sessions() {
         const list = Sessions.List() || [];
-        return list.filter((s) => !s.parentId);
+        const roots = list.filter((s) => !s.parentId);
+        for (const s of roots) maybeImport(s);
+        return roots;
+    }
+
+    function maybeImport(s) {
+        const key = (s.serverId || "") + "/" + s.id;
+        if (metaChecked[key]) return;
+        metaChecked[key] = 1;
+        if (state(Store, s.id).folder) return;
+        (async () => {
+            try {
+                const res = await Server.RequestAsync("GET", "/api/session/" + s.id, undefined, s.serverId ? { server: s.serverId } : undefined);
+                if (!res || !res.ok) return;
+                const data = res.json && res.json.data ? res.json.data : res.json;
+                const meta = data && data.metadata;
+                if (!meta) return;
+                const g = (meta["session-groups"] && meta["session-groups"].group) || (meta["session-folders"] && meta["session-folders"].folder);
+                const path = g && normPath(g);
+                if (!path) return;
+                const groups = (Store.Value("groups", []).Get() || []).slice();
+                if (!groups.includes(path)) { groups.push(path); Store.Value("groups", []).Set(groups); }
+                writeLocal(s.id, { folder: path });
+                bump.Fire();
+            } catch (e) {}
+        })();
+    }
+
+    function mirrorMeta(sid, folder) {
+        const sess = Sessions.Get(sid);
+        const server = sess && sess.serverId ? { server: sess.serverId } : undefined;
+        (async () => {
+            try {
+                const res = await Server.RequestAsync("GET", "/api/session/" + sid, undefined, server);
+                const data = res && res.ok ? (res.json && res.json.data ? res.json.data : res.json) : null;
+                const meta = Object.assign({}, data && data.metadata ? data.metadata : {});
+                if (folder) meta["session-groups"] = { group: folder }; else delete meta["session-groups"];
+                delete meta["session-folders"];
+                await Server.RequestAsync("PATCH", "/api/session/" + sid, { metadata: meta }, server);
+            } catch (e) {}
+        })();
+    }
+
+    function writeLocal(sid, patch) {
+        write(Store, sid, patch);
+        if (patch && "folder" in patch) mirrorMeta(sid, patch.folder);
+    }
+
+    function addUnread(sid) {
+        const cur = Store.Value("unread", []).Get() || [];
+        if (!cur.includes(sid)) Store.Value("unread", []).Set(cur.concat([sid]));
+    }
+
+    function removeUnread(sid) {
+        const cur = Store.Value("unread", []).Get() || [];
+        if (cur.includes(sid)) Store.Value("unread", []).Set(cur.filter((x) => x !== sid));
+    }
+
+    function sortList(list, unreadSet) {
+        const rank = (s) => (unreadSet && unreadSet.has(s.id) ? 0 : s.busy ? 1 : 2);
+        return list.slice().sort((a, b) => rank(a) - rank(b) || (b.updated || 0) - (a.updated || 0));
     }
 
     function letterOf(s) {
@@ -142,6 +225,7 @@ module.exports = plugin.defineWindow((ctx) => {
         Store.Value("state", {}).Get();
         const q = (queryMem.Get() || search.Text() || "").toLowerCase();
         const all = sessions();
+        const unreadSet = new Set(Store.Value("unread", []).Get() || []);
         const folders = foldersOf(Store);
         const tree = treeOf(Store);
         const col = collapsed.Get() || {};
@@ -167,12 +251,13 @@ module.exports = plugin.defineWindow((ctx) => {
             ui.field({ key: "q", editor: search, placeholder: "Поиск", icon: "magnifying-glass", clearable: true, grow: 1 }),
             ui.button({ key: "newf", text: "+ Folder", size: "small", variant: "ghost", onPress: view.Handler(async () => {
                 const name = await Dialog.PromptAsync({ title: "New folder", placeholder: "Work/Client" });
-                if (!name) return;
+                const path = normPath(name);
+                if (!path) return;
                 const groups = (Store.Value("groups", []).Get() || []).slice();
-                if (!groups.includes(name)) groups.push(name);
+                if (!groups.includes(path)) groups.push(path);
                 Store.Value("groups", []).Set(groups);
                 const sid = Sessions.Routed() && Sessions.Routed().id;
-                if (sid) write(Store, sid, { folder: name });
+                if (sid) writeLocal(sid, { folder: path });
                 bump.Fire();
             }) }),
         ]);
@@ -192,7 +277,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 body.push(
                     ui.dropZone({ key: "dz:" + path, group: GROUP, onDrop: view.Handler((ev) => {
                         const sid = ev && ev.data;
-                        if (sid) { write(Store, sid, { folder: path }); bump.Fire(); }
+                        if (sid) { writeLocal( sid, { folder: path }); bump.Fire(); }
                     }) }, [
                         ui.row({ key, px: 8 + depth * 14, py: 4, gap: 6, align: "center", hover: "surface-hover" }, [
                             ui.iconButton({ key: "ch:" + path, icon: isCol ? "chevron-right" : "chevron-down", label: isCol ? "Expand" : "Collapse", size: 12, onPress: view.Handler(() => {
@@ -207,7 +292,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     ])
                 );
                 if (!isCol) {
-                    for (const s of shown) pushSession(s, depth + 1);
+                    for (const s of sortList(shown, unreadSet)) pushSession(s, depth + 1);
                     walk(child, path, depth + 1);
                 }
             }
@@ -219,12 +304,12 @@ module.exports = plugin.defineWindow((ctx) => {
             body.push(
                 ui.dropZone({ key: "dz-ungrouped", group: GROUP, onDrop: view.Handler((ev) => {
                     const sid2 = ev && ev.data;
-                    if (sid2) { write(Store, sid2, { folder: "" }); bump.Fire(); }
+                    if (sid2) { writeLocal( sid2, { folder: "" }); bump.Fire(); }
                 }) }, [
                     ui.text("Ungrouped", { key: "ungrouped", size: 11, weight: "semibold", color: "text-weak", px: 8, py: 6 }),
                 ])
             );
-            for (const s of rest) pushSession(s, 0);
+            for (const s of sortList(rest, unreadSet)) pushSession(s, 0);
         }
         if (!all.length) {
             body.push(ui.text("No sessions yet", { key: "empty", size: 12, color: "text-weak", px: 8, py: 8 }));
@@ -248,6 +333,8 @@ module.exports = plugin.defineWindow((ctx) => {
         items.push({ separator: true });
         items.push({ id: "newfolder", label: "New folder…" });
         items.push({ id: "tags", label: "Tags…" });
+        const isUn = (Store.Value("unread", []).Get() || []).includes(sess.id);
+        items.push({ id: isUn ? "mark-read" : "mark-unread", label: isUn ? "Mark as read" : "Mark as unread" });
         items.push({ id: "rename", label: "Rename…" });
         items.push({ id: "copy", label: "Copy session ID" });
         items.push({ separator: true });
@@ -257,25 +344,28 @@ module.exports = plugin.defineWindow((ctx) => {
         Menu.OpenAsync(Object.assign({ items, label: "Session" }, (mx != null ? { x: mx, y: my } : {}))).then((id) => {
             if (!id) return;
             if (id === "open") Tabs.Open({ sessionId: sess.id, server: sess.serverId });
-            else if (id.startsWith("move:")) { write(Store, sess.id, { folder: id.slice(5) }); bump.Fire(); }
-            else if (id === "unfile") { write(Store, sess.id, { folder: "" }); bump.Fire(); }
+            else if (id.startsWith("move:")) { writeLocal( sess.id, { folder: id.slice(5) }); bump.Fire(); }
+            else if (id === "unfile") { writeLocal( sess.id, { folder: "" }); bump.Fire(); }
             else if (id === "newfolder") {
                 Dialog.PromptAsync({ title: "New folder", placeholder: "Work/Client" }).then((name) => {
-                    if (!name) return;
+                    const path = normPath(name);
+                    if (!path) return;
                     const groups = (Store.Value("groups", []).Get() || []).slice();
-                    if (!groups.includes(name)) groups.push(name);
+                    if (!groups.includes(path)) groups.push(path);
                     Store.Value("groups", []).Set(groups);
-                    write(Store, sess.id, { folder: name });
+                    writeLocal(sess.id, { folder: path });
                     bump.Fire();
                 });
             } else if (id === "tags") {
                 Dialog.PromptAsync({ title: "Tags (comma-separated)", placeholder: st.tags.join(", ") }).then((text) => {
                     if (text == null) return;
                     const tags = text.split(",").map((t) => t.trim()).filter(Boolean);
-                    write(Store, sess.id, { tags });
+                    writeLocal( sess.id, { tags });
                     bump.Fire();
                 });
             }
+            else if (id === "mark-unread") { addUnread(sess.id); bump.Fire(); }
+            else if (id === "mark-read") { removeUnread(sess.id); bump.Fire(); }
             else if (id === "rename") {
                 Dialog.PromptAsync({ title: "Rename session", placeholder: sess.title || "" }).then((name) => {
                     if (!name) return;
@@ -324,7 +414,7 @@ module.exports = plugin.defineWindow((ctx) => {
         for (const sid of Object.keys(all)) {
             const f = all[sid].folder;
             if (f === oldPath || f.startsWith(oldPath + "/")) {
-                write(Store, sid, { folder: newPath + f.slice(oldPath.length) });
+                writeLocal( sid, { folder: newPath + f.slice(oldPath.length) });
             }
         }
         bump.Fire();
@@ -336,10 +426,11 @@ module.exports = plugin.defineWindow((ctx) => {
             return !(g === path || g.startsWith(prefix));
         });
         Store.Value("groups", []).Set(groups);
+        const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
         const all = Store.Value("state", {}).Get() || {};
         for (const sid of Object.keys(all)) {
             const f = all[sid].folder;
-            if (f === path || f.startsWith(prefix)) write(Store, sid, { folder: "" });
+            if (f === path || f.startsWith(prefix)) writeLocal(sid, { folder: parent });
         }
         bump.Fire();
     }
@@ -350,6 +441,7 @@ module.exports = plugin.defineWindow((ctx) => {
         collapsed.Get();
         bump.Version();
         const all = sessions();
+        const unreadSet = new Set(Store.Value("unread", []).Get() || []);
         const tree = treeOf(Store);
         const col = collapsed.Get() || {};
         const body = [];
@@ -368,7 +460,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 body.push(
                     ui.dropZone({ key: "sb-dz:" + path, group: GROUP, onDrop: view.Handler((ev) => {
                         const sid2 = ev && ev.data;
-                        if (sid2) { write(Store, sid2, { folder: path }); bump.Fire(); }
+                        if (sid2) { writeLocal( sid2, { folder: path }); bump.Fire(); }
                     }) }, [
                         ui.row({ key, px: 8 + depth * 12, py: 2, gap: 5, align: "center", hover: "surface-hover" }, [
                             ui.iconButton({ key: "sb-ch:" + path, icon: isCol ? "chevron-right" : "chevron-down", label: isCol ? "Expand" : "Collapse", size: 12, onPress: view.Handler(() => {
@@ -383,7 +475,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     ])
                 );
                 if (!isCol) {
-                    for (const s of mine) body.push(rowFor(s, depth + 1));
+                    for (const s of sortList(mine, unreadSet)) body.push(rowFor(s, depth + 1));
                     walk(child, path, depth + 1);
                 }
             }
@@ -395,7 +487,7 @@ module.exports = plugin.defineWindow((ctx) => {
         body.push(
           ui.dropZone({ key: "sb-ug-dz", group: GROUP, onDrop: view.Handler((ev) => {
             const sid2 = ev && ev.data;
-            if (sid2) { write(Store, sid2, { folder: "" }); bump.Fire(); }
+            if (sid2) { writeLocal( sid2, { folder: "" }); bump.Fire(); }
           }) }, [
             ui.row({ key: "sb-ug-head", px: 8, py: 2, gap: 5, align: "center", hover: "surface-hover" }, [
                 ui.iconButton({ key: "sb-ug-ch", icon: uCol ? "chevron-right" : "chevron-down", label: uCol ? "Expand" : "Collapse", size: 12, onPress: view.Handler(() => {
@@ -409,19 +501,20 @@ module.exports = plugin.defineWindow((ctx) => {
           ])
         );
         if (!uCol) {
-            for (const s of rest) body.push(rowFor(s, 0));
+            for (const s of sortList(rest, unreadSet)) body.push(rowFor(s, 0));
         }
 
         const header = ui.row({ key: "sb-head", px: 8, py: 2, gap: 6, align: "center" }, [
             ui.text("Folders", { size: 11, weight: "semibold", color: "text-weak", grow: 1 }),
             ui.iconButton({ key: "sb-new", icon: "plus", label: "New folder", size: 12, onPress: view.Handler(async () => {
                 const name = await Dialog.PromptAsync({ title: "New folder", placeholder: "Work/Client" });
-                if (!name) return;
+                const path = normPath(name);
+                if (!path) return;
                 const groups = (Store.Value("groups", []).Get() || []).slice();
-                if (!groups.includes(name)) groups.push(name);
+                if (!groups.includes(path)) groups.push(path);
                 Store.Value("groups", []).Set(groups);
                 const sid = Sessions.Routed() && Sessions.Routed().id;
-                if (sid) write(Store, sid, { folder: name });
+                if (sid) writeLocal(sid, { folder: path });
                 bump.Fire();
             }) }),
         ]);
@@ -436,6 +529,35 @@ module.exports = plugin.defineWindow((ctx) => {
         at: "sidebar.section",
         order: 90,
         render: renderSidebar,
+    });
+
+    ctx.AddSlot({
+        id: "header-group",
+        at: "session.header",
+        order: 50,
+        render(view, props) {
+            const routed = Sessions.Routed();
+            if (!routed) return null;
+            const st = state(Store, routed.id);
+            return ui.button({ key: "hdr-group", text: st.folder || "Ungrouped", label: "Session group", size: "small", variant: "ghost", onPress: view.Handler(() => openMenu(routed)) });
+        },
+    });
+
+    ctx.AddCommand({
+        id: "group",
+        title: "Session Folders: group session",
+        slash: { name: "group" },
+        run: async () => {
+            const routed = Sessions.Routed();
+            if (!routed) return;
+            const name = await Dialog.PromptAsync({ title: "Move session to group", placeholder: state(Store, routed.id).folder || "Work/Client" });
+            const path = normPath(name);
+            if (!path) return;
+            const groups = (Store.Value("groups", []).Get() || []).slice();
+            if (!groups.includes(path)) { groups.push(path); Store.Value("groups", []).Set(groups); }
+            writeLocal(routed.id, { folder: path });
+            bump.Fire();
+        },
     });
 
     ctx.AddPanel({

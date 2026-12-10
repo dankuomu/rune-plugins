@@ -1,7 +1,7 @@
 #:schema ../plugin.schema.json
 id = "session-folders"
 name = "Session Folders"
-version = "0.2.0"
+version = "0.3.0"
 contract = "1.0"
 description = "Folders and tags for sessions, across projects"
 entry = "init.js"
