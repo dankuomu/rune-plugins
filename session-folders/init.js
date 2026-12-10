@@ -4,6 +4,24 @@ const ui = require("@opencode/ui");
 const GROUP = "session-folders-session";
 const PANEL = "main";
 
+function nameOf(p) {
+    const s = String(p || "");
+    return s.slice(s.lastIndexOf("/") + 1);
+}
+
+function parentPathOf(p) {
+    const s = String(p || "");
+    const i = s.lastIndexOf("/");
+    return i < 0 ? undefined : s.slice(0, i);
+}
+
+function expandHome(p, home) {
+    if (!home) return p;
+    if (p === "~") return home;
+    if (p.startsWith("~/")) return home + p.slice(1);
+    return p;
+}
+
 function normPath(input) {
     const parts = String(input || "").split("/").map((p) => p.trim()).filter(Boolean);
     return parts.length ? parts.join("/") : "";
@@ -90,11 +108,18 @@ module.exports = plugin.defineWindow((ctx) => {
     const Tabs = ctx.GetService("Tabs");
     const Server = ctx.GetService("Server");
     const System = ctx.GetService("System");
+    const Process = ctx.GetService("Process");
     const Dialog = ctx.GetService("Dialog");
     const Menu = ctx.GetService("Menu");
     const Store = ctx.GetService("Store");
 
     const search = ctx.CreateEditor("");
+    const nameEd = ctx.CreateEditor("");
+    const dirEd = ctx.CreateEditor("");
+    const ctxEd = ctx.CreateEditor("");
+    let editorState = null;
+    let dlgError = "";
+    let homeCache = null;
     const bump = ctx.CreateSignal();
     const collapsed = Store.Value("collapsed", {});
     const queryMem = Store.Memory("query", "");
@@ -179,6 +204,141 @@ module.exports = plugin.defineWindow((ctx) => {
         if (cur.includes(sid)) Store.Value("unread", []).Set(cur.filter((x) => x !== sid));
     }
 
+    function getDefs() { return Store.Value("definitions", {}).Get() || {}; }
+
+    function setDef(path, def) {
+        const defs = Object.assign({}, getDefs());
+        if (def && (def.directory || def.context)) defs[path] = def; else delete defs[path];
+        Store.Value("definitions", {}).Set(defs);
+    }
+
+    function resolveDefFolder(path) {
+        const defs = getDefs();
+        for (let cur = path; cur; cur = parentPathOf(cur)) {
+            const d = defs[cur] && defs[cur].directory;
+            if (d) return { directory: d, from: cur };
+        }
+        return null;
+    }
+
+    function contextChainFor(path) {
+        const defs = getDefs();
+        const chain = [];
+        for (let cur = path; cur; cur = parentPathOf(cur)) {
+            const t = defs[cur] && defs[cur].context;
+            if (t) chain.unshift({ path: cur, text: t });
+        }
+        return chain;
+    }
+
+    function addGroup(path) {
+        const groups = (Store.Value("groups", []).Get() || []).slice();
+        if (!groups.includes(path)) { groups.push(path); Store.Value("groups", []).Set(groups); }
+    }
+
+    function groupExists(path) {
+        const groups = Store.Value("groups", []).Get() || [];
+        if (groups.includes(path)) return true;
+        if (getDefs()[path]) return true;
+        const all = Store.Value("state", {}).Get() || {};
+        return Object.keys(all).some((sid) => all[sid].folder === path);
+    }
+
+    async function homeDir() {
+        if (homeCache != null) return homeCache;
+        try {
+            const r = await Process.RunAsync({ program: "/usr/bin/printenv", args: ["HOME"] });
+            homeCache = r && r.ok ? String(r.stdout || "").trim() : "";
+        } catch (e) { homeCache = ""; }
+        return homeCache;
+    }
+
+    function openGroupEditor(opts) {
+        editorState = {
+            current: opts.current || undefined,
+            parent: opts.parent || undefined,
+            fileSessionId: opts.fileSessionId || undefined,
+        };
+        dlgError = "";
+        const def = opts.current ? (getDefs()[opts.current] || {}) : {};
+        nameEd.SetText(opts.current ? nameOf(opts.current) : "");
+        dirEd.SetText(def.directory || "");
+        ctxEd.SetText(def.context || "");
+        Dialog.Open("group-editor", {});
+    }
+
+    function setDlgError(msg) {
+        dlgError = msg;
+        bump.Fire();
+    }
+
+    async function saveGroupEditor() {
+        const st = editorState;
+        if (!st) return;
+        const rawName = nameEd.Text().trim();
+        if (!rawName) { setDlgError("Give the group a name."); return; }
+        if (st.current && rawName.includes("/")) { setDlgError("A group name can't contain /."); return; }
+        const parent = st.current ? parentPathOf(st.current) : st.parent;
+        const path = normPath(parent ? parent + "/" + rawName : rawName);
+        if (!path) { setDlgError("Give the group a name."); return; }
+        if (!st.current && groupExists(path)) { setDlgError("A group named " + nameOf(path) + " already exists."); return; }
+        const contextText = ctxEd.Text().trim();
+        if (contextText.length > 100000) { setDlgError("The context is too long: keep it under 100,000 characters."); return; }
+        let directory;
+        const dirRaw = dirEd.Text().trim();
+        if (dirRaw) {
+            const expanded = expandHome(dirRaw, await homeDir());
+            let ok = false;
+            try {
+                const res = await Process.RunAsync({ program: "test", args: ["-d", expanded] });
+                ok = !!(res && res.ok);
+            } catch (e) {}
+            if (!ok) { setDlgError("Folder does not exist: " + dirRaw); return; }
+            directory = expanded;
+        }
+        if (st.current && st.current !== path) {
+            const oldDef = getDefs()[st.current];
+            renameFolder(st.current, path);
+            if (oldDef) setDef(path, oldDef);
+            setDef(st.current, undefined);
+        }
+        addGroup(path);
+        setDef(path, { directory, context: contextText || undefined });
+        if (st.fileSessionId) writeLocal(st.fileSessionId, { folder: path });
+        editorState = null;
+        dlgError = "";
+        Dialog.Close();
+        bump.Fire();
+    }
+
+    function renderGroupEditor(view, props) {
+        const st = editorState;
+        if (!st) return null;
+        const parentPath = st.current ? parentPathOf(st.current) : st.parent;
+        const inherited = resolveDefFolder(parentPath);
+        const inheritedText = inherited ? inherited.directory + ", from " + nameOf(inherited.from) : "the home folder";
+        const chain = contextChainFor(parentPath);
+        const label = (t) => ui.text(t, { size: 11, weight: "semibold", color: "text-weak" });
+        const children = [
+            ui.text(st.current ? "Edit group" : "New group", { size: 15, weight: "semibold", color: "text-strong" }),
+            label("Name"),
+            ui.field({ key: "ge-name", editor: nameEd, placeholder: "Work/Client" }),
+            label("Default folder"),
+            ui.field({ key: "ge-dir", editor: dirEd, placeholder: inheritedText }),
+            ui.text("New sessions start in " + inheritedText + " unless this group sets its own folder.", { size: 11, color: "text-faint" }),
+            label("Context"),
+            ui.field({ key: "ge-ctx", editor: ctxEd, multiline: true, placeholder: "Context added to every message in this group's sessions…" }),
+        ];
+        if (chain.length) children.push(ui.text("It comes after the context of " + chain.map((e) => e.path).join(", then ") + ".", { size: 11, color: "text-faint" }));
+        if (dlgError) children.push(ui.text(dlgError, { size: 12, color: "danger" }));
+        children.push(ui.row({ key: "ge-actions", gap: 8, align: "center" }, [
+            ui.spacer({ key: "ge-sp", grow: 1 }),
+            ui.button({ key: "ge-cancel", text: "Cancel", variant: "ghost", onPress: view.Handler(() => { editorState = null; Dialog.Close(); }) }),
+            ui.button({ key: "ge-save", text: st.current ? "Save" : "Create group", onPress: view.Handler(() => saveGroupEditor()) }),
+        ]));
+        return ui.col({ key: "ge-root", gap: 10, pad: 16 }, children);
+    }
+
     function sortList(list, unreadSet) {
         const rank = (s) => (unreadSet && unreadSet.has(s.id) ? 0 : s.busy ? 1 : 2);
         return list.slice().sort((a, b) => rank(a) - rank(b) || (b.updated || 0) - (a.updated || 0));
@@ -250,15 +410,8 @@ module.exports = plugin.defineWindow((ctx) => {
         const header = ui.row({ key: "head", px: 8, py: 6, gap: 6, align: "center" }, [
             ui.field({ key: "q", editor: search, placeholder: "Поиск", icon: "magnifying-glass", clearable: true, grow: 1 }),
             ui.button({ key: "newf", text: "+ Folder", size: "small", variant: "ghost", onPress: view.Handler(async () => {
-                const name = await Dialog.PromptAsync({ title: "New folder", placeholder: "Work/Client" });
-                const path = normPath(name);
-                if (!path) return;
-                const groups = (Store.Value("groups", []).Get() || []).slice();
-                if (!groups.includes(path)) groups.push(path);
-                Store.Value("groups", []).Set(groups);
-                const sid = Sessions.Routed() && Sessions.Routed().id;
-                if (sid) writeLocal(sid, { folder: path });
-                bump.Fire();
+                const routed = Sessions.Routed();
+                openGroupEditor({ fileSessionId: routed ? routed.id : undefined });
             }) }),
         ]);
 
@@ -347,15 +500,7 @@ module.exports = plugin.defineWindow((ctx) => {
             else if (id.startsWith("move:")) { writeLocal( sess.id, { folder: id.slice(5) }); bump.Fire(); }
             else if (id === "unfile") { writeLocal( sess.id, { folder: "" }); bump.Fire(); }
             else if (id === "newfolder") {
-                Dialog.PromptAsync({ title: "New folder", placeholder: "Work/Client" }).then((name) => {
-                    const path = normPath(name);
-                    if (!path) return;
-                    const groups = (Store.Value("groups", []).Get() || []).slice();
-                    if (!groups.includes(path)) groups.push(path);
-                    Store.Value("groups", []).Set(groups);
-                    writeLocal(sess.id, { folder: path });
-                    bump.Fire();
-                });
+                openGroupEditor({ fileSessionId: sess.id });
             } else if (id === "tags") {
                 Dialog.PromptAsync({ title: "Tags (comma-separated)", placeholder: st.tags.join(", ") }).then((text) => {
                     if (text == null) return;
@@ -387,19 +532,20 @@ module.exports = plugin.defineWindow((ctx) => {
     function openGroupMenu(path) {
         Menu.OpenAsync({
             items: [
-                { id: "rename", label: "Rename…" },
-                { id: "delete", label: "Удалить папку" },
+                { id: "edit", label: "Edit…" },
+                { id: "subgroup", label: "New subgroup…" },
+                { separator: true },
+                { id: "delete", label: "Delete folder" },
             ],
             label: path,
         }).then((id) => {
             if (!id) return;
-            if (id === "rename") {
-                Dialog.PromptAsync({ title: "Rename folder", placeholder: path }).then((name) => {
-                    if (!name) return;
-                    renameFolder(path, name);
-                });
+            if (id === "edit") {
+                openGroupEditor({ current: path });
+            } else if (id === "subgroup") {
+                openGroupEditor({ parent: path });
             } else if (id === "delete") {
-                Dialog.ConfirmAsync({ title: "Delete folder?", message: "Sessions won't be deleted, they'll just become ungrouped." }).then((ok) => {
+                Dialog.ConfirmAsync({ title: "Delete folder?", message: "Sessions will move to the parent folder, or Ungrouped. They are never deleted." }).then((ok) => {
                     if (!ok) return;
                     removeFolder(path);
                 });
@@ -408,7 +554,14 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     function renameFolder(oldPath, newPath) {
-        const groups = (Store.Value("groups", []).Get() || []).map((g) => g === oldPath ? newPath : g);
+        const groups = (Store.Value("groups", []).Get() || []).map((g) => (g === oldPath || g.startsWith(oldPath + "/")) ? newPath + g.slice(oldPath.length) : g);
+        const defs = getDefs();
+        const newDefs = {};
+        for (const k of Object.keys(defs)) {
+            const nk = (k === oldPath || k.startsWith(oldPath + "/")) ? newPath + k.slice(oldPath.length) : k;
+            newDefs[nk] = defs[k];
+        }
+        Store.Value("definitions", {}).Set(newDefs);
         Store.Value("groups", []).Set(groups);
         const all = Store.Value("state", {}).Get() || {};
         for (const sid of Object.keys(all)) {
@@ -507,21 +660,16 @@ module.exports = plugin.defineWindow((ctx) => {
         const header = ui.row({ key: "sb-head", px: 8, py: 2, gap: 6, align: "center" }, [
             ui.text("Folders", { size: 11, weight: "semibold", color: "text-weak", grow: 1 }),
             ui.iconButton({ key: "sb-new", icon: "plus", label: "New folder", size: 12, onPress: view.Handler(async () => {
-                const name = await Dialog.PromptAsync({ title: "New folder", placeholder: "Work/Client" });
-                const path = normPath(name);
-                if (!path) return;
-                const groups = (Store.Value("groups", []).Get() || []).slice();
-                if (!groups.includes(path)) groups.push(path);
-                Store.Value("groups", []).Set(groups);
-                const sid = Sessions.Routed() && Sessions.Routed().id;
-                if (sid) writeLocal(sid, { folder: path });
-                bump.Fire();
+                const routed = Sessions.Routed();
+                openGroupEditor({ fileSessionId: routed ? routed.id : undefined });
             }) }),
         ]);
         if (!all.length) return ui.col({ key: "sb-root", gap: 0, px: 2, py: 2 }, [header, ui.text("No sessions yet", { key: "sb-empty", size: 12, color: "text-weak", px: 8, py: 2 })]);
         return ui.col({ key: "sb-root", gap: 0, px: 2, py: 2 }, [header, ...body]);
     }
     search.Changed.Connect((text) => { queryMem.Set(text || ""); bump.Fire(); });
+    nameEd.Submitted.Connect(() => saveGroupEditor());
+    dirEd.Submitted.Connect(() => saveGroupEditor());
 
 
     ctx.AddSlot({
@@ -558,6 +706,13 @@ module.exports = plugin.defineWindow((ctx) => {
             writeLocal(routed.id, { folder: path });
             bump.Fire();
         },
+    });
+
+    ctx.AddDialog({
+        id: "group-editor",
+        title: "Group",
+        size: "large",
+        render: renderGroupEditor,
     });
 
     ctx.AddPanel({
