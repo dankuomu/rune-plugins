@@ -102,7 +102,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     function render(view, props) {
-        bump.Get();
+        bump.Version();
         collapsed.Get();
         Store.Value("state", {}).Get();
         const q = (queryMem.Get() || search.Text() || "").toLowerCase();
@@ -125,12 +125,12 @@ module.exports = plugin.defineWindow((ctx) => {
             const label = [title, meta].filter(Boolean).join("  ");
             rows.push(
                 ui.dragItem({ group: GROUP, data: s.id, label, key: "s:" + s.id }, [
-                    ui.row({ key: "sr:" + s.id, px: 8, py: 3, gap: 6, hover: "surface-hovered", cursor: "pointer", onPress: ui_handler(s), onContextMenu: view.Handler((ev) => openMenu(s, ev && ev.x, ev && ev.y)) }, [
+                    ui.row({ key: "sr:" + s.id, px: 8, py: 3, gap: 6, hover: "surface-hover", cursor: "pointer", onPress: ui_handler(s), onContextMenu: view.Handler((ev) => openMenu(s, ev && ev.x, ev && ev.y)) }, [
                         ui.col({ grow: 1, minW: 0, gap: 1 }, [
                             ui.text(title, { size: 12, weight: "medium", color: "text-strong", fadeOut: true, shrink: true, minW: 0 }),
                             ui.text(meta, { size: 10, color: "text-weak", fadeOut: true, shrink: true, minW: 0 }),
                         ]),
-                        ui.iconButton({ key: "m:" + s.id, icon: "ellipsis", size: 12, onPress: ui_handler(s, "menu") }),
+                        ui.iconButton({ key: "m:" + s.id, icon: "ellipsis", label: "Меню", size: 12, onPress: ui_handler(s, "menu") }),
                     ]),
                 ])
             );
@@ -183,15 +183,15 @@ module.exports = plugin.defineWindow((ctx) => {
                         const sid = ev && ev.data;
                         if (sid) { write(Store, sid, { folder: path }); bump.Fire(); }
                     }) }, [
-                        ui.row({ key, px: 8 + depth * 14, py: 4, gap: 6, align: "center", hover: "surface-hovered" }, [
-                            ui.iconButton({ key: "ch:" + path, icon: isCol ? "chevron-right" : "chevron-down", size: 12, onPress: view.Handler(() => {
+                        ui.row({ key, px: 8 + depth * 14, py: 4, gap: 6, align: "center", hover: "surface-hover" }, [
+                            ui.iconButton({ key: "ch:" + path, icon: isCol ? "chevron-right" : "chevron-down", label: isCol ? "Развернуть" : "Свернуть", size: 12, onPress: view.Handler(() => {
                                 const next = Object.assign({}, collapsed.Get() || {});
                                 next[path] = !next[path];
                                 collapsed.Set(next);
                                 bump.Fire();
                             }) }),
                             ui.text(count ? name + "  ·  " + count : name, { size: 12, weight: "semibold", color: "text-strong", fadeOut: true, shrink: true, minW: 0, grow: 1 }),
-                            ui.iconButton({ key: "gm:" + path, icon: "ellipsis", size: 12, onPress: view.Handler(() => openGroupMenu(path)) }),
+                            ui.iconButton({ key: "gm:" + path, icon: "ellipsis", label: "Меню", size: 12, onPress: view.Handler(() => openGroupMenu(path)) }),
                         ]),
                     ])
                 );
@@ -330,7 +330,7 @@ module.exports = plugin.defineWindow((ctx) => {
         Store.Value("state", {}).Get();
         Store.Value("groups", []).Get();
         collapsed.Get();
-        bump.Get();
+        bump.Version();
         const all = sessions();
         const tree = treeOf(Store);
         const col = collapsed.Get() || {};
@@ -346,7 +346,7 @@ module.exports = plugin.defineWindow((ctx) => {
             if (tags) children.push(ui.text(tags, { key: "tg:" + s.id, size: 10, color: "text-weak" }));
             children.push(ui.text(fmtTime(s.updated || s.created), { key: "tm:" + s.id, size: 10, color: "text-weak" }));
             return ui.dragItem({ group: GROUP, data: s.id, label: title, key: "sb-s:" + s.id }, [
-                ui.row({ key: "sb-sr:" + s.id, px: 8 + depth * 12, py: 2, gap: 6, align: "center", hover: "surface-hovered", cursor: "pointer", onPress: view.Handler(() => Tabs.Open({ sessionId: s.id, server: s.serverId })), onContextMenu: view.Handler((ev) => openMenu(s, ev && ev.x, ev && ev.y)) }, children),
+                ui.row({ key: "sb-sr:" + s.id, px: 8 + depth * 12, py: 2, gap: 6, align: "center", hover: "surface-hover", cursor: "pointer", onPress: view.Handler(() => Tabs.Open({ sessionId: s.id, server: s.serverId })), onContextMenu: view.Handler((ev) => openMenu(s, ev && ev.x, ev && ev.y)) }, children),
             ]);
         };
 
@@ -364,15 +364,15 @@ module.exports = plugin.defineWindow((ctx) => {
                         const sid2 = ev && ev.data;
                         if (sid2) { write(Store, sid2, { folder: path }); bump.Fire(); }
                     }) }, [
-                        ui.row({ key, px: 8 + depth * 12, py: 2, gap: 5, align: "center", hover: "surface-hovered" }, [
-                            ui.iconButton({ key: "sb-ch:" + path, icon: isCol ? "chevron-right" : "chevron-down", size: 12, onPress: view.Handler(() => {
+                        ui.row({ key, px: 8 + depth * 12, py: 2, gap: 5, align: "center", hover: "surface-hover" }, [
+                            ui.iconButton({ key: "sb-ch:" + path, icon: isCol ? "chevron-right" : "chevron-down", label: isCol ? "Развернуть" : "Свернуть", size: 12, onPress: view.Handler(() => {
                                 const next = Object.assign({}, collapsed.Get() || {});
                                 next[path] = !next[path];
                                 collapsed.Set(next);
                                 bump.Fire();
                             }) }),
                             ui.text(mine.length ? name + "  ·  " + mine.length : name, { size: 12, weight: "semibold", color: "text-strong", fadeOut: true, shrink: true, minW: 0, grow: 1 }),
-                            ui.iconButton({ key: "sb-gm:" + path, icon: "ellipsis", size: 12, onPress: view.Handler(() => openGroupMenu(path)) }),
+                            ui.iconButton({ key: "sb-gm:" + path, icon: "ellipsis", label: "Меню", size: 12, onPress: view.Handler(() => openGroupMenu(path)) }),
                         ]),
                     ])
                 );
@@ -387,8 +387,8 @@ module.exports = plugin.defineWindow((ctx) => {
         const rest = all.filter((s) => !state(Store, s.id).folder);
         const uCol = col["__ungrouped"] !== false;
         body.push(
-            ui.row({ key: "sb-ug-head", px: 8, py: 2, gap: 5, align: "center", hover: "surface-hovered" }, [
-                ui.iconButton({ key: "sb-ug-ch", icon: uCol ? "chevron-right" : "chevron-down", size: 12, onPress: view.Handler(() => {
+            ui.row({ key: "sb-ug-head", px: 8, py: 2, gap: 5, align: "center", hover: "surface-hover" }, [
+                ui.iconButton({ key: "sb-ug-ch", icon: uCol ? "chevron-right" : "chevron-down", label: uCol ? "Развернуть" : "Свернуть", size: 12, onPress: view.Handler(() => {
                     const next = Object.assign({}, collapsed.Get() || {});
                     next["__ungrouped"] = !uCol;
                     collapsed.Set(next);
@@ -403,7 +403,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
         const header = ui.row({ key: "sb-head", px: 8, py: 2, gap: 6, align: "center" }, [
             ui.text("Папки", { size: 11, weight: "semibold", color: "text-weak", grow: 1 }),
-            ui.iconButton({ key: "sb-new", icon: "plus", size: 12, onPress: view.Handler(async () => {
+            ui.iconButton({ key: "sb-new", icon: "plus", label: "Новая папка", size: 12, onPress: view.Handler(async () => {
                 const name = await Dialog.PromptAsync({ title: "Новая папка", placeholder: "Работа/Клиент" });
                 if (!name) return;
                 const groups = (Store.Value("groups", []).Get() || []).slice();
