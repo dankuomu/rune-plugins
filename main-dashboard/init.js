@@ -74,14 +74,9 @@ module.exports = plugin.defineWindow((ctx) => {
     Sessions.Changed.Connect(() => bump.Fire());
 
     function bar(view, key, label, frac, valueText) {
-        const f = Math.max(0.002, Math.min(1, frac || 0));
-        return ui.row({ key, gap: 8, align: "center", py: 1 }, [
-            ui.text(label, { key: key + ":l", size: 12, color: "text-muted", w: 118, fadeOut: true, shrink: true }),
-            ui.row({ key: key + ":tr", w: "full", h: 8, radius: 2, fill: "surface-3", clip: true, grow: 1 }, [
-                ui.box({ key: key + ":f", h: 8, grow: f, fill: "surface-inverse" }),
-                ui.spacer({ key: key + ":s", grow: Math.max(0, 1 - f) }),
-            ]),
-            ui.text(valueText, { key: key + ":v", size: 12, color: "text-strong", w: 118 }),
+        return ui.row({ key, gap: 8, align: "center", py: 2 }, [
+            ui.text(label, { key: key + ":l", size: 12, color: "text-muted", fadeOut: true, shrink: true, minW: 0, grow: 1 }),
+            ui.text(valueText, { key: key + ":v", size: 12, color: "text-strong" }),
         ]);
     }
 
