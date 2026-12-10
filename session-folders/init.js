@@ -24,13 +24,13 @@ function fmtTime(ms) {
     return pad(d.getDate()) + "." + pad(d.getMonth() + 1);
 }
 function state(store, sid) {
-    const all = store.Value("state", {});
+    const all = store.Value("state", {}).Get() || {};
     const s = all[sid] || { folder: "", tags: [] };
     return { folder: s.folder || "", tags: s.tags || [] };
 }
 
 function write(store, sid, patch) {
-    const all = Object.assign({}, store.Value("state", {}));
+    const all = Object.assign({}, store.Value("state", {}).Get() || {});
     const cur = all[sid] || { folder: "", tags: [] };
     all[sid] = Object.assign({}, cur, patch);
     store.Value("state", {}).Set(all);
@@ -101,6 +101,41 @@ module.exports = plugin.defineWindow((ctx) => {
         return list.filter((s) => !s.parentId);
     }
 
+    function letterOf(s) {
+        const base = basename(s.directory || "");
+        const ch = base ? base.charAt(0).toUpperCase() : "S";
+        return ch || "S";
+    }
+
+    function statusOf(s) {
+        if (s.busy) return "busy";
+        if (s.status === "waiting-permission" || s.status === "waiting-question") return "attention";
+        if (s.status === "error") return "error";
+        return "";
+    }
+
+    function sideRow(view, s, depth, withMenu) {
+        const st = state(Store, s.id);
+        const title = s.title || "Сессия";
+        const tags = st.tags.length ? st.tags.map((t) => "#" + t).join(" ") : "";
+        const routed = Sessions.Routed();
+        const isRouted = !!(routed && routed.id === s.id);
+        const status = statusOf(s);
+        const children = [
+            ui.box({ key: "av:" + s.id, w: 16, h: 16, radius: 4, fill: "surface-2", center: true, shrink: false }, [
+                ui.text(letterOf(s), { size: 10, weight: "semibold", color: "text-base" }),
+            ]),
+            ui.text(title, { key: "t:" + s.id, size: 12, weight: "medium", color: isRouted ? "text-strong" : "text-muted", fadeOut: true, shrink: true, minW: 0, grow: 1 }),
+        ];
+        if (tags) children.push(ui.text(tags, { key: "tg:" + s.id, size: 10, color: "text-faint" }));
+        if (status === "busy") children.push(ui.loader({ key: "ld:" + s.id, size: 12 }));
+        else if (status) children.push(ui.box({ key: "dt:" + s.id, w: 6, h: 6, radius: 3, fill: status === "error" ? "danger" : "accent", shrink: false }));
+        if (withMenu) children.push(ui.iconButton({ key: "m:" + s.id, icon: "outline-dots", label: "Меню", size: 12, onPress: view.Handler(() => openMenu(s)) }));
+        return ui.dragItem({ group: GROUP, data: s.id, label: title, key: "s:" + s.id }, [
+            ui.frame({ key: "sr:" + s.id, direction: "row", px: 8 + depth * 12, h: 28, gap: 8, align: "center", hover: "surface-hover", selected: isRouted, radius: 6, cursor: "pointer", onPress: view.Handler(() => Tabs.Open({ sessionId: s.id, server: s.serverId })), onContextMenu: view.Handler((ev) => openMenu(s, ev && ev.x, ev && ev.y)) }, children),
+        ]);
+    }
+
     function render(view, props) {
         bump.Version();
         collapsed.Get();
@@ -118,31 +153,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const pushSession = (s, indent) => {
             if (seen.has(s.id)) return;
             seen.add(s.id);
-            const st = state(Store, s.id);
-            const title = s.title || "Сессия";
-            const tags = st.tags.length ? st.tags.map((t) => "#" + t).join(" ") : "";
-            const meta = [basename(s.directory), fmtTime(s.updated || s.created), tags].filter(Boolean).join(" · ");
-            const label = [title, meta].filter(Boolean).join("  ");
-            rows.push(
-                ui.dragItem({ group: GROUP, data: s.id, label, key: "s:" + s.id }, [
-                    ui.row({ key: "sr:" + s.id, px: 8, py: 3, gap: 6, hover: "surface-hover", cursor: "pointer", onPress: ui_handler(s), onContextMenu: view.Handler((ev) => openMenu(s, ev && ev.x, ev && ev.y)) }, [
-                        ui.col({ grow: 1, minW: 0, gap: 1 }, [
-                            ui.text(title, { size: 12, weight: "medium", color: "text-strong", fadeOut: true, shrink: true, minW: 0 }),
-                            ui.text(meta, { size: 10, color: "text-weak", fadeOut: true, shrink: true, minW: 0 }),
-                        ]),
-                        ui.iconButton({ key: "m:" + s.id, icon: "ellipsis", label: "Меню", size: 12, onPress: ui_handler(s, "menu") }),
-                    ]),
-                ])
-            );
-            function ui_handler(sess, kind) {
-                return view.Handler(() => {
-                    if (kind === "menu") {
-                        openMenu(sess);
-                    } else {
-                        Tabs.Open({ sessionId: sess.id, server: sess.serverId });
-                    }
-                });
-            }
+            rows.push(sideRow(view, s, 0, true));
         };
 
         const matches = (s) => {
@@ -153,7 +164,7 @@ module.exports = plugin.defineWindow((ctx) => {
         };
 
         const header = ui.row({ key: "head", px: 8, py: 6, gap: 6, align: "center" }, [
-            ui.field({ key: "q", editor: search, placeholder: "Поиск", icon: "search", clearable: true, grow: 1 }),
+            ui.field({ key: "q", editor: search, placeholder: "Поиск", icon: "magnifying-glass", clearable: true, grow: 1 }),
             ui.button({ key: "newf", text: "+ Папка", size: "small", variant: "ghost", onPress: view.Handler(async () => {
                 const name = await Dialog.PromptAsync({ title: "Новая папка", placeholder: "Работа/Клиент" });
                 if (!name) return;
@@ -191,7 +202,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                 bump.Fire();
                             }) }),
                             ui.text(count ? name + "  ·  " + count : name, { size: 12, weight: "semibold", color: "text-strong", fadeOut: true, shrink: true, minW: 0, grow: 1 }),
-                            ui.iconButton({ key: "gm:" + path, icon: "ellipsis", label: "Меню", size: 12, onPress: view.Handler(() => openGroupMenu(path)) }),
+                            ui.iconButton({ key: "gm:" + path, icon: "outline-dots", label: "Меню", size: 12, onPress: view.Handler(() => openGroupMenu(path)) }),
                         ]),
                     ])
                 );
@@ -336,19 +347,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const col = collapsed.Get() || {};
         const body = [];
 
-        const rowFor = (s, depth) => {
-            const st = state(Store, s.id);
-            const title = s.title || "Сессия";
-            const tags = st.tags.length ? st.tags.map((t) => "#" + t).join(" ") : "";
-            const children = [
-                ui.text(title, { key: "t:" + s.id, size: 12, color: "text-strong", fadeOut: true, shrink: true, minW: 0, grow: 1 }),
-            ];
-            if (tags) children.push(ui.text(tags, { key: "tg:" + s.id, size: 10, color: "text-weak" }));
-            children.push(ui.text(fmtTime(s.updated || s.created), { key: "tm:" + s.id, size: 10, color: "text-weak" }));
-            return ui.dragItem({ group: GROUP, data: s.id, label: title, key: "sb-s:" + s.id }, [
-                ui.row({ key: "sb-sr:" + s.id, px: 8 + depth * 12, py: 2, gap: 6, align: "center", hover: "surface-hover", cursor: "pointer", onPress: view.Handler(() => Tabs.Open({ sessionId: s.id, server: s.serverId })), onContextMenu: view.Handler((ev) => openMenu(s, ev && ev.x, ev && ev.y)) }, children),
-            ]);
-        };
+        const rowFor = (s, depth) => sideRow(view, s, depth, false);
 
         const walk = (map, prefix, depth) => {
             for (const [name, child] of map) {
@@ -372,7 +371,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                 bump.Fire();
                             }) }),
                             ui.text(mine.length ? name + "  ·  " + mine.length : name, { size: 12, weight: "semibold", color: "text-strong", fadeOut: true, shrink: true, minW: 0, grow: 1 }),
-                            ui.iconButton({ key: "sb-gm:" + path, icon: "ellipsis", label: "Меню", size: 12, onPress: view.Handler(() => openGroupMenu(path)) }),
+                            ui.iconButton({ key: "sb-gm:" + path, icon: "outline-dots", label: "Меню", size: 12, onPress: view.Handler(() => openGroupMenu(path)) }),
                         ]),
                     ])
                 );
