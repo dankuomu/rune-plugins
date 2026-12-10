@@ -83,6 +83,8 @@ module.exports = plugin.defineWindow((ctx) => {
     const Sessions = ctx.GetService("Sessions");
     const Layout = ctx.GetService("Layout");
     const Tabs = ctx.GetService("Tabs");
+    const Server = ctx.GetService("Server");
+    const System = ctx.GetService("System");
     const Dialog = ctx.GetService("Dialog");
     const Menu = ctx.GetService("Menu");
     const Store = ctx.GetService("Store");
@@ -123,7 +125,7 @@ module.exports = plugin.defineWindow((ctx) => {
             const label = [title, meta].filter(Boolean).join("  ");
             rows.push(
                 ui.dragItem({ group: GROUP, data: s.id, label, key: "s:" + s.id }, [
-                    ui.row({ key: "sr:" + s.id, px: 8, py: 3, gap: 6, hover: "surface-hovered", cursor: "pointer", onPress: ui_handler(s) }, [
+                    ui.row({ key: "sr:" + s.id, px: 8, py: 3, gap: 6, hover: "surface-hovered", cursor: "pointer", onPress: ui_handler(s), onContextMenu: view.Handler((ev) => openMenu(s, ev && ev.x, ev && ev.y)) }, [
                         ui.col({ grow: 1, minW: 0, gap: 1 }, [
                             ui.text(title, { size: 12, weight: "medium", color: "text-strong", fadeOut: true, shrink: true, minW: 0 }),
                             ui.text(meta, { size: 10, color: "text-weak", fadeOut: true, shrink: true, minW: 0 }),
@@ -217,7 +219,7 @@ module.exports = plugin.defineWindow((ctx) => {
         ]);
     }
 
-    function openMenu(sess) {
+    function openMenu(sess, mx, my) {
         const st = state(Store, sess.id);
         const items = [];
         items.push({ id: "open", label: "Открыть" });
@@ -228,8 +230,13 @@ module.exports = plugin.defineWindow((ctx) => {
         items.push({ separator: true });
         items.push({ id: "newfolder", label: "Новая папка…" });
         items.push({ id: "tags", label: "Теги…" });
+        items.push({ id: "rename", label: "Переименовать…" });
+        items.push({ id: "copy", label: "Копировать ID сессии" });
+        items.push({ separator: true });
+        items.push({ id: "archive", label: "Архивировать" });
+        items.push({ id: "delete", label: "Удалить…" });
         if (st.folder) items.push({ id: "unfile", label: "Убрать из папки" });
-        Menu.OpenAsync({ items, label: "Сессия" }).then((id) => {
+        Menu.OpenAsync(Object.assign({ items, label: "Сессия" }, (mx != null ? { x: mx, y: my } : {}))).then((id) => {
             if (!id) return;
             if (id === "open") Tabs.Open({ sessionId: sess.id, server: sess.serverId });
             else if (id.startsWith("move:")) { write(Store, sess.id, { folder: id.slice(5) }); bump.Fire(); }
@@ -249,6 +256,21 @@ module.exports = plugin.defineWindow((ctx) => {
                     const tags = text.split(",").map((t) => t.trim()).filter(Boolean);
                     write(Store, sess.id, { tags });
                     bump.Fire();
+                });
+            }
+            else if (id === "rename") {
+                Dialog.PromptAsync({ title: "Переименовать сессию", placeholder: sess.title || "" }).then((name) => {
+                    if (!name) return;
+                    Server.RequestAsync("PATCH", "/api/session/" + sess.id, { title: name }, { server: sess.serverId }).then(() => bump.Fire()).catch(() => {});
+                });
+            } else if (id === "copy") {
+                System.CopyText(sess.id);
+            } else if (id === "archive") {
+                Server.RequestAsync("PATCH", "/api/session/" + sess.id, { archived: true }, { server: sess.serverId }).then(() => bump.Fire()).catch(() => {});
+            } else if (id === "delete") {
+                Dialog.ConfirmAsync({ title: "Удалить сессию?", message: sess.title || sess.id }).then((ok) => {
+                    if (!ok) return;
+                    Server.RequestAsync("DELETE", "/api/session/" + sess.id, undefined, { server: sess.serverId }).then(() => bump.Fire()).catch(() => {});
                 });
             }
         });
@@ -324,7 +346,7 @@ module.exports = plugin.defineWindow((ctx) => {
             if (tags) children.push(ui.text(tags, { key: "tg:" + s.id, size: 10, color: "text-weak" }));
             children.push(ui.text(fmtTime(s.updated || s.created), { key: "tm:" + s.id, size: 10, color: "text-weak" }));
             return ui.dragItem({ group: GROUP, data: s.id, label: title, key: "sb-s:" + s.id }, [
-                ui.row({ key: "sb-sr:" + s.id, px: 8 + depth * 12, py: 2, gap: 6, align: "center", hover: "surface-hovered", cursor: "pointer", onPress: view.Handler(() => Tabs.Open({ sessionId: s.id, server: s.serverId })) }, children),
+                ui.row({ key: "sb-sr:" + s.id, px: 8 + depth * 12, py: 2, gap: 6, align: "center", hover: "surface-hovered", cursor: "pointer", onPress: view.Handler(() => Tabs.Open({ sessionId: s.id, server: s.serverId })), onContextMenu: view.Handler((ev) => openMenu(s, ev && ev.x, ev && ev.y)) }, children),
             ]);
         };
 
