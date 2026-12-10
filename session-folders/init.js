@@ -302,7 +302,73 @@ module.exports = plugin.defineWindow((ctx) => {
         bump.Fire();
     }
 
+    function renderSidebar(view, props) {
+        Store.Value("state", {}).Get();
+        Store.Value("groups", []).Get();
+        collapsed.Get();
+        const all = sessions();
+        const tree = treeOf(Store);
+        const col = collapsed.Get() || {};
+        const body = [];
+        const walk = (map, prefix, depth) => {
+            for (const [name, child] of map) {
+                const path = prefix ? prefix + "/" + name : name;
+                const isCol = !!col[path];
+                const mine = all.filter((s) => {
+                    const f = state(Store, s.id).folder;
+                    return f === path || descendants(tree, path).has(f);
+                });
+                body.push(
+                    ui.dropZone({ key: "sb-dz:" + path, group: GROUP, onDrop: view.Handler((ev) => {
+                        const sid2 = ev && ev.data;
+                        if (sid2) { write(Store, sid2, { folder: path }); bump.Fire(); }
+                    }) }, [
+                        ui.row({ key: "sb-g:" + path, px: 8 + depth * 12, py: 3, gap: 5, align: "center", hover: "surface-hovered" }, [
+                            ui.iconButton({ key: "sb-ch:" + path, icon: isCol ? "chevron-right" : "chevron-down", size: 12, onPress: view.Handler(() => {
+                                const next = Object.assign({}, collapsed.Get() || {});
+                                next[path] = !next[path];
+                                collapsed.Set(next);
+                                bump.Fire();
+                            }) }),
+                            ui.text(mine.length ? name + "  \u00b7  " + mine.length : name, { size: 12, weight: "semibold", color: "text-strong", fadeOut: true, shrink: true, minW: 0, grow: 1 }),
+                            ui.iconButton({ key: "sb-gm:" + path, icon: "ellipsis", size: 12, onPress: view.Handler(() => openGroupMenu(path)) }),
+                        ]),
+                    ])
+                );
+                if (!isCol) {
+                    for (const s of mine) {
+                        const st = state(Store, s.id);
+                        const tags = st.tags.length ? st.tags.map((t) => "#" + t).join(" ") : "";
+                        const title = s.title || "\u0421\u0435\u0441\u0441\u0438\u044f";
+                        const meta = [basename(s.directory), fmtTime(s.updated || s.created), tags].filter(Boolean).join(" \u00b7 ");
+                        body.push(
+                            ui.dragItem({ group: GROUP, data: s.id, label: title + "  " + meta, key: "sb-s:" + s.id }, [
+                                ui.row({ key: "sb-sr:" + s.id, px: 8 + (depth + 1) * 12, py: 2, gap: 6, hover: "surface-hovered", cursor: "pointer", onPress: view.Handler(() => Tabs.Open({ sessionId: s.id, server: s.serverId })) }, [
+                                    ui.col({ grow: 1, minW: 0, gap: 1 }, [
+                                        ui.text(title, { size: 12, color: "text-strong", fadeOut: true, shrink: true, minW: 0 }),
+                                        ui.text(meta, { size: 10, color: "text-weak", fadeOut: true, shrink: true, minW: 0 }),
+                                    ]),
+                                ]),
+                            ])
+                        );
+                    }
+                    walk(child, path, depth + 1);
+                }
+            }
+        };
+        walk(tree, "", 0);
+        if (!all.length) return null;
+        return ui.col({ key: "sb-root", gap: 0, px: 2, py: 4 }, body);
+    }
+
     search.Changed.Connect((text) => { queryMem.Set(text || ""); bump.Fire(); });
+
+    ctx.AddSlot({
+        id: "sidebar",
+        at: "sidebar.section",
+        order: 90,
+        render: renderSidebar,
+    });
 
     ctx.AddPanel({
         id: PANEL,
