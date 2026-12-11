@@ -21,6 +21,13 @@ Restart OpenCode (Rune). On first run it asks to trust the new plugin — accept
 Folders and tags for sessions, across projects. Drag a session onto a folder,
 search by title/folder/tag, collapse groups. Command: **Session Folders: показать** (`/folders`).
 
+### [opencode-daily](opencode-daily/)
+
+Daily cost summary: today / yesterday / month cards, cost pies by model and project,
+token mix, cold cache, 30-day trend, and OpenRouter model lists (input/output price,
+AA index, free models, best value). Needs its server half — see the plugin's README.
+Command: **Сводка за день** (`/daily`).
+
 ## Layout of a plugin
 
 Each plugin is a folder with:
