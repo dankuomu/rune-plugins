@@ -169,7 +169,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const Server = ctx.GetService("Server");
     const Layout = ctx.GetService("Layout");
     const Images = ctx.GetService("Images");
-    const Theme = ctx.GetService("Theme");
+
     const changed = ctx.CreateSignal();
 
     let data = null;
@@ -208,7 +208,6 @@ module.exports = plugin.defineWindow((ctx) => {
         });
         st.base = segs.map((s) => parseHex(s.color));
         st.light = segs.map((s) => lighten(s.color, 0.3));
-        st.bg = st.bg || parseHex(Theme.Resolve("surface-1"));
         const idx = st.idx;
         const alpha = st.alpha;
         for (let y = 0; y < size; y += 1) {
@@ -261,24 +260,19 @@ module.exports = plugin.defineWindow((ctx) => {
         const size = PIE;
         const buf = st.buf;
         const idx = st.idx;
-        const bg = st.bg || { r: 28, g: 28, b: 30 };
         for (let i = 0; i < size * size; i += 1) {
             const seg = idx[i];
             const o = i * 4;
             const cov = st.alpha[i];
             if (seg === 255 || cov === 0) {
-                buf[o] = bg.r;
-                buf[o + 1] = bg.g;
-                buf[o + 2] = bg.b;
-                buf[o + 3] = 255;
+                buf[o + 3] = 0;
                 continue;
             }
             const c = seg === st.hovered ? st.light[seg] : st.base[seg];
-            const k = cov / 4;
-            buf[o] = Math.round(c.r * k + bg.r * (1 - k));
-            buf[o + 1] = Math.round(c.g * k + bg.g * (1 - k));
-            buf[o + 2] = Math.round(c.b * k + bg.b * (1 - k));
-            buf[o + 3] = 255;
+            buf[o] = c.r;
+            buf[o + 1] = c.g;
+            buf[o + 2] = c.b;
+            buf[o + 3] = Math.round(cov * 63.75);
         }
         Images.UpdateRgba(st.surface, buf, size, size);
     }
