@@ -143,7 +143,7 @@ function kpiCard(title, day, delta, selected, onSelect) {
               ),
         ui.col({ w: "full", gap: 2, mt: 3 }, [
             miniRow("Токены", compact(tokens.total)),
-            miniRow("Хол. кеш", compact(tokens.cacheWrite)),
+            miniRow("Хит кеша", compact(tokens.cacheRead)),
             miniRow("Активность", String((day && day.messages) || 0), "·" + ((day && day.sessions) || 0) + "с."),
         ]),
     ]);
@@ -523,7 +523,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const share = pct(read, total);
         return ui.col({ ...CARD, gap: 7 }, [
             ui.row({ w: "full", justify: "between", align: "end" }, [
-                ui.text("ХОЛОДНЫЙ КЕШ", { size: 10, weight: "medium", color: "text-weak" }),
+                ui.text("ПОПАДАНИЕ В КЕШ", { size: 10, weight: "medium", color: "text-weak" }),
                 ui.text(share + "%", { size: 13, weight: "semibold", tabular: true }),
             ]),
             stacked(
